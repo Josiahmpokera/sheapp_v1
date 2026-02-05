@@ -211,4 +211,204 @@ class User extends Authenticatable implements JWTSubject
 	{
 		return $this->hasMany(VoiceShortcut::class);
 	}
+
+	public function store_access()
+	{
+		return $this->hasMany(UserStoreAccess::class);
+	}
+
+	/**
+	 * Get stores the user has explicit access to.
+	 */
+	public function accessible_stores()
+	{
+		return $this->belongsToMany(Store::class, 'user_store_access', 'user_id', 'store_id')
+			->withPivot(['access_level', 'is_primary', 'is_active'])
+			->wherePivot('is_active', true);
+	}
+
+	// ==================== MULTI-TENANT RELATIONSHIPS ====================
+
+	/**
+	 * Get all tenant memberships for this user.
+	 */
+	public function tenant_memberships()
+	{
+		return $this->hasMany(UserTenant::class);
+	}
+
+	/**
+	 * Get all tenants/businesses this user belongs to.
+	 */
+	public function tenants()
+	{
+		return $this->belongsToMany(Tenant::class, 'user_tenants', 'user_id', 'tenant_id')
+			->withPivot(['role', 'is_owner', 'is_primary', 'is_active', 'status', 'job_title', 'joined_at'])
+			->wherePivot('is_active', true)
+			->wherePivot('status', 'active');
+	}
+
+	/**
+	 * Get active tenant memberships.
+	 */
+	public function active_tenant_memberships()
+	{
+		return $this->hasMany(UserTenant::class)->active();
+	}
+
+	/**
+	 * Get the primary tenant membership.
+	 */
+	public function primary_tenant_membership()
+	{
+		return $this->hasOne(UserTenant::class)->where('is_primary', true);
+	}
+
+	/**
+	 * Get membership for a specific tenant.
+	 */
+	public function getMembershipForTenant(string $tenantId): ?UserTenant
+	{
+		return $this->tenant_memberships()->where('tenant_id', $tenantId)->first();
+	}
+
+	/**
+	 * Check if user belongs to a specific tenant.
+	 */
+	public function belongsToTenant(string $tenantId): bool
+	{
+		return $this->tenant_memberships()
+			->where('tenant_id', $tenantId)
+			->where('is_active', true)
+			->where('status', 'active')
+			->exists();
+	}
+
+	/**
+	 * Check if user is owner of a specific tenant.
+	 */
+	public function isOwnerOfTenant(string $tenantId): bool
+	{
+		$membership = $this->getMembershipForTenant($tenantId);
+		return $membership ? $membership->isOwner() : false;
+	}
+
+	/**
+	 * Check if user is admin in a specific tenant.
+	 */
+	public function isAdminInTenant(string $tenantId): bool
+	{
+		$membership = $this->getMembershipForTenant($tenantId);
+		return $membership ? $membership->isAdmin() : false;
+	}
+
+	/**
+	 * Get user's role in a specific tenant.
+	 */
+	public function getRoleInTenant(string $tenantId): ?string
+	{
+		$membership = $this->getMembershipForTenant($tenantId);
+		return $membership?->role;
+	}
+
+	/**
+	 * Get primary tenant.
+	 */
+	public function getPrimaryTenant(): ?Tenant
+	{
+		$membership = $this->primary_tenant_membership;
+		return $membership?->tenant;
+	}
+
+	/**
+	 * Set the current active tenant context.
+	 * This updates the tenant_id on the user for the current session.
+	 */
+	public function setActiveTenant(string $tenantId): bool
+	{
+		if (!$this->belongsToTenant($tenantId)) {
+			return false;
+		}
+
+		// Update current tenant context
+		$this->tenant_id = $tenantId;
+		$this->save();
+
+		// Update last accessed timestamp on membership
+		$membership = $this->getMembershipForTenant($tenantId);
+		$membership?->touchLastAccessed();
+
+		return true;
+	}
+
+	/**
+	 * Get the number of businesses/tenants this user belongs to.
+	 */
+	public function getBusinessCountAttribute(): int
+	{
+		return $this->active_tenant_memberships()->count();
+	}
+
+	/**
+	 * Check if user has access to multiple businesses.
+	 */
+	public function hasMultipleBusinesses(): bool
+	{
+		return $this->business_count > 1;
+	}
+
+	// ==================== LEGACY ROLE CHECKS (for backward compatibility) ====================
+
+	/**
+	 * Check if user is owner (either by role or tenant ownership).
+	 */
+	public function isOwner(): bool
+	{
+		if ($this->tenant_id) {
+			return $this->isOwnerOfTenant($this->tenant_id);
+		}
+		return $this->role === 'owner';
+	}
+
+	/**
+	 * Check if user is admin in current tenant context.
+	 */
+	public function isAdmin(): bool
+	{
+		if ($this->tenant_id) {
+			$membership = $this->getMembershipForTenant($this->tenant_id);
+			if ($membership) {
+				return $membership->isAdmin();
+			}
+		}
+		return in_array($this->role, ['owner', 'admin']);
+	}
+
+	/**
+	 * Check if user is manager or higher in current tenant context.
+	 */
+	public function isManager(): bool
+	{
+		if ($this->tenant_id) {
+			$membership = $this->getMembershipForTenant($this->tenant_id);
+			if ($membership) {
+				return $membership->isManager();
+			}
+		}
+		return in_array($this->role, ['owner', 'admin', 'manager']);
+	}
+
+	/**
+	 * Get the user's effective role in current tenant context.
+	 */
+	public function getEffectiveRoleAttribute(): string
+	{
+		if ($this->tenant_id) {
+			$membership = $this->getMembershipForTenant($this->tenant_id);
+			if ($membership) {
+				return $membership->role;
+			}
+		}
+		return $this->role ?? 'staff';
+	}
 }

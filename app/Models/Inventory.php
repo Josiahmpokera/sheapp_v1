@@ -69,4 +69,65 @@ class Inventory extends Model
 	{
 		return $this->belongsTo(Store::class);
 	}
+
+	public function variant()
+	{
+		return $this->belongsTo(ProductVariant::class, 'variant_id');
+	}
+
+	/**
+	 * Check if inventory is at or below reorder level
+	 */
+	public function needsReorder(): bool
+	{
+		return $this->quantity_on_hand <= $this->reorder_level;
+	}
+
+	/**
+	 * Check if inventory is out of stock
+	 */
+	public function isOutOfStock(): bool
+	{
+		return $this->quantity_on_hand <= 0;
+	}
+
+	/**
+	 * Check if inventory is overstocked
+	 */
+	public function isOverstocked(): bool
+	{
+		return $this->maximum_stock_level && $this->quantity_on_hand > $this->maximum_stock_level;
+	}
+
+	/**
+	 * Get inventory value at cost
+	 */
+	public function getValueAtCostAttribute(): float
+	{
+		return $this->quantity_on_hand * ($this->product->cost_price ?? 0);
+	}
+
+	/**
+	 * Scope low stock items
+	 */
+	public function scopeLowStock($query)
+	{
+		return $query->whereColumn('quantity_on_hand', '<=', 'reorder_level');
+	}
+
+	/**
+	 * Scope out of stock items
+	 */
+	public function scopeOutOfStock($query)
+	{
+		return $query->where('quantity_on_hand', '<=', 0);
+	}
+
+	/**
+	 * Scope by store
+	 */
+	public function scopeForStore($query, string $storeId)
+	{
+		return $query->where('store_id', $storeId);
+	}
 }

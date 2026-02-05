@@ -180,4 +180,70 @@ class Product extends Model
 		return $this->belongsToMany(Supplier::class, 'supplier_products')
 					->withPivot('id', 'supplier_product_code', 'unit_price', 'minimum_order_quantity', 'lead_time_days', 'is_preferred', 'last_price_update');
 	}
+
+	public function variants()
+	{
+		return $this->hasMany(ProductVariant::class);
+	}
+
+	public function stock_adjustments()
+	{
+		return $this->hasManyThrough(StockAdjustment::class, StockAdjustmentItem::class, 'product_id', 'id', 'id', 'adjustment_id');
+	}
+
+	public function stock_count_items()
+	{
+		return $this->hasMany(StockCountItem::class);
+	}
+
+	/**
+	 * Check if product has variants
+	 */
+	public function hasVariants(): bool
+	{
+		return $this->variants()->exists();
+	}
+
+	/**
+	 * Get total stock across all stores
+	 */
+	public function getTotalStockAttribute(): float
+	{
+		return $this->inventories()->sum('quantity_on_hand');
+	}
+
+	/**
+	 * Get profit margin percentage
+	 */
+	public function getProfitMarginAttribute(): float
+	{
+		if ($this->cost_price <= 0) {
+			return 0;
+		}
+		return round((($this->selling_price - $this->cost_price) / $this->cost_price) * 100, 2);
+	}
+
+	/**
+	 * Scope active products
+	 */
+	public function scopeActive($query)
+	{
+		return $query->where('is_active', true);
+	}
+
+	/**
+	 * Scope products that track inventory
+	 */
+	public function scopeTrackingInventory($query)
+	{
+		return $query->where('track_inventory', true);
+	}
+
+	/**
+	 * Scope products by tenant
+	 */
+	public function scopeForTenant($query, string $tenantId)
+	{
+		return $query->where('tenant_id', $tenantId);
+	}
 }

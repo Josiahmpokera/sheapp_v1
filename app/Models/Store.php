@@ -179,4 +179,19 @@ class Store extends Model
 	{
 		return $this->hasMany(VoiceCommand::class);
 	}
+
+	public function user_store_access()
+	{
+		return $this->hasMany(UserStoreAccess::class);
+	}
+
+	/**
+	 * Get users with explicit access to this store.
+	 */
+	public function users_with_access()
+	{
+		return $this->belongsToMany(User::class, 'user_store_access', 'store_id', 'user_id')
+			->withPivot(['access_level', 'is_primary', 'is_active'])
+			->wherePivot('is_active', true);
+	}
 }
